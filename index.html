@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sorting visualizer</title>
+<style>
+  :root {
+    --ink: #10151c;
+    --muted: #5b6673;
+    --line: #dde3ea;
+    --bar: #2f6fed;
+    --bar-strong: #e4572e;
+    --bar-ok: #1f9d63;
+    --paper: #f7f9fc;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 32px 20px 48px;
+    background: var(--paper);
+    color: var(--ink);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  main { max-width: 960px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.01em; }
+  .lead { margin: 0 0 24px; color: var(--muted); max-width: 60ch; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: end;
+    padding: 16px; background: #fff; border: 1px solid var(--line); border-radius: 12px;
+  }
+  label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+  select, input[type=range] { font: inherit; }
+  select { padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
+  input[type=range] { width: 140px; }
+  .buttons { display: flex; gap: 10px; margin-left: auto; }
+  button {
+    font: inherit; padding: 9px 16px; border-radius: 9px; border: 1px solid var(--line);
+    background: #fff; color: var(--ink); cursor: pointer;
+  }
+  button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .stats {
+    display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 18px 0 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .stat { display: flex; flex-direction: column; }
+  .stat span:first-child { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .stat span:last-child { font-size: 20px; font-weight: 600; }
+  .bars {
+    display: flex; align-items: flex-end; gap: 2px; height: 300px; padding: 12px;
+    background: #fff; border: 1px solid var(--line); border-radius: 12px;
+  }
+  .bar { flex: 1 1 0; background: var(--bar); border-radius: 2px 2px 0 0; transition: height 40ms linear, background-color 60ms linear; }
+  .bar.compare { background: var(--bar-strong); }
+  .bar.sorted { background: var(--bar-ok); }
+  .note { margin: 14px 0 0; color: var(--muted); min-height: 1.5em; }
+  .hint { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+  @media (prefers-reduced-motion: reduce) {
+    .bar { transition: none; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Sorting visualizer</h1>
+  <p class="lead">Five sorting algorithms, drawn bar by bar. Each comparison and swap is counted while the sort runs, so two algorithms can be compared on the same input.</p>
+
+  <section class="controls">
+    <label>Algorithm
+      <select id="algorithm"></select>
+    </label>
+    <label>Values
+      <input id="size" type="range" min="8" max="120" step="1" value="40">
+    </label>
+    <label>Speed
+      <input id="speed" type="range" min="1" max="40" step="1" value="8">
+    </label>
+    <div class="buttons">
+      <button id="shuffle" type="button">New values</button>
+      <button id="start" type="button" class="primary">Sort</button>
+    </div>
+  </section>
+
+  <section class="stats" aria-live="polite">
+    <div class="stat"><span>Comparisons</span><span id="comparisons">0</span></div>
+    <div class="stat"><span>Swaps</span><span id="swaps">0</span></div>
+    <div class="stat"><span>Writes</span><span id="writes">0</span></div>
+    <div class="stat"><span>Steps</span><span id="steps">0</span></div>
+  </section>
+
+  <div id="bars" class="bars" role="img" aria-label="Bars showing the values being sorted"></div>
+  <p class="note" id="note"></p>
+  <p class="hint" id="hint"></p>
+</main>
+
+<script src="sorts.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var algorithmSelect = document.getElementById('algorithm');
+  var sizeInput = document.getElementById('size');
+  var speedInput = document.getElementById('speed');
+  var shuffleButton = document.getElementById('shuffle');
+  var startButton = document.getElementById('start');
+  var barsBox = document.getElementById('bars');
+  var note = document.getElementById('note');
+  var hint = document.getElementById('hint');
+  var comparisonLabel = document.getElementById('comparisons');
+  var swapLabel = document.getElementById('swaps');
+  var writeLabel = document.getElementById('writes');
+  var stepLabel = document.getElementById('steps');
+
+  var values = [];
+  var bars = [];
+  var run = null;
+  var stepIndex = 0;
+  var playing = false;
+  var counts = { comparisons: 0, swaps: 0, writes: 0 };
+  var highlighted = [];
+  var reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  Sorts.names.forEach(function (name) {
+    var option = document.createElement('option');
+    option.value = name;
+    option.textContent = Sorts.algorithms[name].label;
+    algorithmSelect.appendChild(option);
+  });
+
+  function randomValues(size) {
+    var list = [];
+    for (var i = 0; i < size; i += 1) list.push(5 + Math.floor(Math.random() * 95));
+    return list;
+  }
+
+  function drawBars() {
+    barsBox.innerHTML = '';
+    bars = [];
+    values.forEach(function (value) {
+      var bar = document.createElement('div');
+      bar.className = 'bar';
+      bar.style.height = value + '%';
+      barsBox.appendChild(bar);
+      bars.push(bar);
+    });
+  }
+
+  function setCounters() {
+    comparisonLabel.textContent = String(counts.comparisons);
+    swapLabel.textContent = String(counts.swaps);
+    writeLabel.textContent = String(counts.writes);
+    stepLabel.textContent = stepIndex + (run ? ' / ' + run.steps.length : '');
+  }
+
+  function clearHighlight() {
+    highlighted.forEach(function (bar) { bar.classList.remove('compare'); });
+    highlighted = [];
+  }
+
+  function markCompared(a, b) {
+    clearHighlight();
+    [a, b].forEach(function (index) {
+      if (bars[index]) {
+        bars[index].classList.add('compare');
+        highlighted.push(bars[index]);
+      }
+    });
+  }
+
+  function applyStep(step) {
+    var kind = step[0];
+    var a = step[1];
+    var b = step[2];
+    if (kind === 'c') {
+      counts.comparisons += 1;
+      markCompared(a, b);
+      return;
+    }
+    if (kind === 's') {
+      counts.swaps += 1;
+      var temporary = values[a];
+      values[a] = values[b];
+      values[b] = temporary;
+      if (bars[a]) bars[a].style.height = values[a] + '%';
+      if (bars[b]) bars[b].style.height = values[b] + '%';
+      markCompared(a, b);
+      return;
+    }
+    if (kind === 'w') {
+      counts.writes += 1;
+      values[a] = b;
+      if (bars[a]) bars[a].style.height = values[a] + '%';
+      markCompared(a, a);
+    }
+  }
+
+  function finish() {
+    playing = false;
+    clearHighlight();
+    bars.forEach(function (bar) { bar.classList.add('sorted'); });
+    startButton.disabled = false;
+    shuffleButton.disabled = false;
+    algorithmSelect.disabled = false;
+    sizeInput.disabled = false;
+    note.textContent = Sorts.algorithms[run.algorithm].label + ': ' +
+      counts.comparisons + ' comparisons, ' + counts.swaps + ' swaps, ' +
+      counts.writes + ' writes.';
+  }
+
+  function playFrame() {
+    if (!playing) return;
+    var batch = Number(speedInput.value);
+    for (var i = 0; i < batch && stepIndex < run.steps.length; i += 1) {
+      applyStep(run.steps[stepIndex]);
+      stepIndex += 1;
+    }
+    setCounters();
+    if (stepIndex < run.steps.length) {
+      window.requestAnimationFrame(playFrame);
+    } else {
+      finish();
+    }
+  }
+
+  function resetView() {
+    playing = false;
+    run = null;
+    stepIndex = 0;
+    counts = { comparisons: 0, swaps: 0, writes: 0 };
+    clearHighlight();
+    bars.forEach(function (bar) { bar.classList.remove('sorted'); });
+    setCounters();
+    note.textContent = '';
+  }
+
+  function newValues() {
+    resetView();
+    values = randomValues(Number(sizeInput.value));
+    drawBars();
+    setCounters();
+    hint.textContent = 'Press Sort to run ' + Sorts.algorithms[algorithmSelect.value].label.toLowerCase() + ' on ' + values.length + ' values.';
+  }
+
+  function startSort() {
+    if (playing) return;
+    resetView();
+    drawBars();
+    run = Sorts.run(algorithmSelect.value, values);
+    stepIndex = 0;
+    playing = true;
+    startButton.disabled = true;
+    shuffleButton.disabled = true;
+    algorithmSelect.disabled = true;
+    sizeInput.disabled = true;
+    note.textContent = 'Sorting with ' + Sorts.algorithms[run.algorithm].label.toLowerCase() + '...';
+    if (reducedMotion) {
+      while (stepIndex < run.steps.length) {
+        applyStep(run.steps[stepIndex]);
+        stepIndex += 1;
+      }
+      setCounters();
+      finish();
+      return;
+    }
+    window.requestAnimationFrame(playFrame);
+  }
+
+  algorithmSelect.addEventListener('change', newValues);
+  sizeInput.addEventListener('input', newValues);
+  shuffleButton.addEventListener('click', newValues);
+  startButton.addEventListener('click', startSort);
+
+  newValues();
+})();
+</script>
+</body>
+</html>
